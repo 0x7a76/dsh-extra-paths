@@ -9,7 +9,8 @@
 
 | 插件版本 | 含义 | 支持的 DSH 线 |
 |---|---|---|
-| `0.4.0` | 支持 DSH 0.2.3 线：WebServer 路由级 `auth` 取代 Connection.`requestRejection`（旧线用可选调用兼容）+ prompt/tool guard 跟随 `workingDirectory`（会话移动后不再按旧 header cwd）+ 预览路由保持认证并限制 owner | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3（当前） |
+| `0.5.0` | 支持 DSH 0.3.0 线：补齐 0.2.3-alpha.3 起新增的第六类 fs 变更 `writeBytes`（精确字节写；旧宿主按"内层没有就不包"保持 absent）+ 元数据放宽到 0.3.0；0.3.0 的 remote exec host 不改变本地 fs/sandbox 缝（详见 plans 2026-12-12） | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3 / 0.3.0（当前） |
+| `0.4.0` | 支持 DSH 0.2.3 线：WebServer 路由级 `auth` 取代 Connection.`requestRejection`（旧线用可选调用兼容）+ prompt/tool guard 跟随 `workingDirectory`（会话移动后不再按旧 header cwd）+ 预览路由保持认证并限制 owner | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3 |
 | `0.3.1` | 访问级别（`deny` / `read` / `write` / `always-write`，旧 `scope` 自动兼容）+ 跨平台路径（Windows/WSL 互译，无法表达的条目 inactive）+ 名称规则（无分隔符的裸名 `.git`/`.env`/`node_modules` 在工作区与可写根内任意深度匹配，**仅 fs 工具**）+ 模式支持工作区相对锚点（`**/.git`）与末段文件匹配（`**/.env`）+ 纯文本规则编辑器（每行一条 + 默认值行 + 内置示例；长行不折行、横向滚动） | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 |
 | `0.3.0` | 访问级别（`deny` / `read` / `write` / `always-write`，旧 `scope` 自动兼容）+ 跨平台路径（Windows/WSL 互译，无法表达的条目 inactive）+ 名称规则（裸名在工作区与可写根内任意深度匹配，**仅 fs 工具**）+ 模式支持工作区相对锚点与末段文件匹配 + 纯文本规则编辑器（长行折行版；被 0.3.1 取代） | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 |
 | `0.2.1` | 设置页文案跟随 DSH 语言选择（zh/en 字典 + 框架 `t` seat） | 0.1.5 / 0.2.0 / 0.2.1 / 0.2.2 |
@@ -27,7 +28,7 @@
 与人工核对依据，必须同步。当前值：
 
 ```
->=0.1.5-0 <0.1.6-0 || >=0.2.0-0 <0.2.2-0 || >=0.2.2-0 <0.2.3-0 || >=0.2.3-0 <0.2.4-0
+>=0.1.5-0 <0.1.6-0 || >=0.2.0-0 <0.2.2-0 || >=0.2.2-0 <0.2.3-0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-0 <0.3.1-0
 ```
 
 `-0` 后缀是刻意的：写 `<0.1.6` 会放行 `0.1.6-alpha.2`，写 `<0.2.2` 会放行 `0.2.2-alpha.1`。
@@ -94,7 +95,7 @@
   例如 `npm i --prefix /tmp/dsh-peers @deepseek-ai/dsh-client-ui-settings@<宿主线>`），或者
   `pnpm add -D @deepseek-ai/dsh-client-ui-settings@<宿主线>`（会进 lockfile，与 `autoInstallPeers: false` 的取舍见
   `pnpm-workspace.yaml`）。客户端只有一个空的 `import type {}` 依赖该包可解析。
-- **测试默认跑全量**：23 个文件 / 537 条 / 约 1 秒。本仓库的改动几乎都落在跨模块契约上
+- **测试默认跑全量**：23 个文件 / 543 条 / 约 1 秒。本仓库的改动几乎都落在跨模块契约上
   （服务包装器、policy 换算、模式展开、客户端槽位），收敛范围反而更容易漏。
 - 文档分工：`README.md`（英文）+ `README.zh.md`（中文）只面向使用者（是什么、怎么装、怎么配）；
   `docs/superpowers/plans/` 记实现与踩坑；本文件只写约定。技术细节（两代宿主契约、机制、版本规则）写在这里或
@@ -122,7 +123,7 @@
   （改了 `src/` 忘记重建会直接红）；`.github/workflows/release.yml` 在推 `v*` tag 时用 **OIDC** 把版本
   **提交到 npm 暂存区**（不需要任何 token，**不会直接上线**），等维护者 2FA 批准后才出现在 registry，
   同时建一个 draft GitHub Release。
-  ⚠️ **CI runner 上没有 DSH**：workflow 会先往 `$RUNNER_TEMP/dsh-peers` 装一个 `@deepseek-ai/dsh-client-ui-settings@0.2.3-alpha.2`，
+  ⚠️ **CI runner 上没有 DSH**：workflow 会先往 `$RUNNER_TEMP/dsh-peers` 装一个 `@deepseek-ai/dsh-client-ui-settings@0.3.0-rc.1`，
   再用 `DSH_APP_DIR` 指过去——因为 `scripts/dsh-paths.mjs` 是严格的，而 **`@deepseek-ai/dsh` 这个 npm 包并不含那些 peer**
   （它 82 个依赖里一个都没有）。扩宿主线时记得同步这个锚点版本。
   发布的完整步骤见上方「发布一个版本的 SOP」。
@@ -143,11 +144,13 @@
 - **包装器必须镜像内层的同步性**：0.1.5 的 `sandbox.confine` 是**同步**的（调用方直接读 `.argv`），
   0.2.x 是 `async`（调用方 await）。写成 `async` 会让 0.1.5 上每条被限制的命令崩在
   `Cannot read properties of undefined (reading '0')`。
-- **fs 缝在 0.2.2 变宽了**：`dsh-fs-sandbox` 的 in-process fence 从两个变更（`writeText`/`editText`）扩到
-  **五个**（新增 `patchText`/`deleteFile`/`moveFile`，对应 apply_patch、删除与移动），且 policy 里新增
+- **fs 缝逐代变宽**：`dsh-fs-sandbox` 的 in-process fence 0.2.0/0.2.1 是两个变更（`writeText`/`editText`），
+  0.2.2 扩到**五个**（新增 `patchText`/`deleteFile`/`moveFile`，对应 apply_patch、删除与移动），
+  0.2.3-alpha.3 起（0.3.x 同）再增加 `writeBytes`（精确字节写，附件/二进制），共**六个**；且 0.2.2 的 policy 新增
   `additionalWritableRoots`（一次调用可授予多个显式根）。`wrap-fs` 必须**按内层实际存在的方法**逐个包
-  （老宿主没有这三个方法）、`moveFile` 两端都要在配置集合内；跨根移动用 `additionalWritableRoots` 表达
-  （0.2.2 才有该字段，也是唯一有 `moveFile` 的宿主代）。`policy.ts` 的 `syntheticPolicy` 在提权时会**丢掉**调用方
+  （老宿主没有这些方法）：`writeBytes` 与 `writeText` 同一套 grant/deny 换算，`moveFile` 两端都要在配置集合内；
+  跨根移动用 `additionalWritableRoots` 表达（0.2.2 才有该字段，也是唯一有 `moveFile` 的宿主代）。
+  `policy.ts` 的 `syntheticPolicy` 在提权时会**丢掉**调用方
   的 `additionalWritableRoots`，避免 `read-only` 会话里的 `always-write` 授权把部署根一起放进来。
 - **设置页写入会被 home/CLI 覆盖拦下**：0.2.x 的 config editor 先写 profile patch，再用
   `readProfilePatches` 重新组合（含 home patch 和命令行 `--patch`）并比对；同一个 id 被 home 层/命令行覆盖时

@@ -48,6 +48,12 @@ function innerStub() {
       calls.push({ policy, target, expected, signal })
       return { ok: true }
     },
+    // DSH 0.2.3-alpha.3+/0.3.x: the fence grew an exact-byte write. Declared here
+    // so the grant/deny tests below cover it exactly like writeText.
+    async writeBytes(target: FsTargetLike, _data: Uint8Array, expected?: unknown, signal?: unknown, policy?: unknown) {
+      calls.push({ policy, target, expected, signal })
+      return { ok: true }
+    },
     async editText(target: FsTargetLike, _edit: unknown, expected?: unknown, signal?: unknown, policy?: unknown) {
       calls.push({ policy, target, expected, signal })
       return { ok: true }
@@ -147,6 +153,17 @@ describe('wrapFs grant translation (existing behavior preserved)', () => {
     const wrapped = wrapFs(inner, deps())
     await wrapped.editText(target(join(notes, 'a.md')), { find: 'a', replace: 'b' }, undefined, undefined, writePolicy)
     expect(calls[0]?.policy).toMatchObject({ workspaceRoot: notes })
+  })
+
+  it('translates writeBytes like writeText and passes the intent/signal through', async () => {
+    const { inner, calls } = innerStub()
+    const wrapped = wrapFs(inner, deps())
+    const controller = new AbortController()
+    const expected = { kind: 'createIfAbsent' }
+    await wrapped.writeBytes!(target(join(notes, 'a.bin')), new Uint8Array([1, 2]), expected, controller.signal, writePolicy)
+    expect(calls[0]?.policy).toMatchObject({ mode: 'workspace-write', workspaceRoot: notes })
+    expect(calls[0]?.expected).toBe(expected)
+    expect(calls[0]?.signal).toBe(controller.signal)
   })
 
   it('delegates unchanged under danger-full-access', async () => {
@@ -412,12 +429,13 @@ describe('wrapFs hard rules on writes', () => {
     expect(calls).toEqual([])
   })
 
-  it('refuses EVERY mutation shape on a denied target, including the 0.2.2 three', async () => {
+  it('refuses EVERY mutation shape on a denied target, including writeBytes and the 0.2.2 three', async () => {
     const { inner, calls } = mutationStub()
     const wrapped = wrapFs(inner, readDeps(denyWriteConfig))
     const denied = target(join(secrets, 'a.md'))
     for (const call of [
       () => wrapped.writeText(denied, 'x', undefined, undefined, writePolicy),
+      () => wrapped.writeBytes!(denied, new Uint8Array([1]), undefined, undefined, writePolicy),
       () => wrapped.editText(denied, { find: 'a', replace: 'b' }, undefined, undefined, writePolicy),
       () => wrapped.patchText!(denied, [], undefined, undefined, writePolicy),
       () => wrapped.deleteFile!(denied, undefined, undefined, writePolicy),
@@ -524,7 +542,7 @@ describe('wrapFs hard rules on writes', () => {
 // on the inner service → overridden with the same grant translation; absent
 // (0.2.1) → left absent. `moveFile` is the only two-target mutation.
 
-/** A stub carrying every mutation the 0.2.2 fs fence declares. */
+/** A stub carrying every mutation the 0.2.2+ fs fence declares (writeBytes joined in 0.2.3-alpha.3). */
 function mutationStub() {
   const calls: { method: string; target?: FsTargetLike; destination?: FsTargetLike; policy: unknown }[] = []
   const record = (method: string, target: FsTargetLike, policy: unknown, destination?: FsTargetLike) =>
@@ -536,6 +554,10 @@ function mutationStub() {
     },
     async writeText(target: FsTargetLike, _content: string, _expected?: unknown, _signal?: unknown, policy?: unknown) {
       record('writeText', target, policy)
+      return { ok: true }
+    },
+    async writeBytes(target: FsTargetLike, _data: Uint8Array, _expected?: unknown, _signal?: unknown, policy?: unknown) {
+      record('writeBytes', target, policy)
       return { ok: true }
     },
     async editText(target: FsTargetLike, _edit: unknown, _expected?: unknown, _signal?: unknown, policy?: unknown) {
@@ -628,6 +650,63 @@ describe('wrapFs on the 0.2.2 five-mutation surface', () => {
     expect(typeof modern.patchText).toBe('function')
     expect(typeof modern.deleteFile).toBe('function')
     expect(typeof modern.moveFile).toBe('function')
+    // writeBytes is on this stub (it is the 0.2.3-alpha.3+ member): overridden.
+    expect(typeof modern.writeBytes).toBe('function')
+  })
+})
+
+// ── DSH 0.2.3-alpha.3+/0.3.x: the exact-byte write joined the fence ────────
+// The in-process fence gained a sixth mutation, `writeBytes` (attachments and
+// binary writes). A configured root must accept it exactly like `writeText`,
+// and deny/read rules must refuse it BEFORE the backend runs — otherwise the
+// exact-byte path would be a hole in the hard rules. Older hosts do not declare
+// it, and the wrapper must not invent it there.
+
+describe('wrapFs on the writeBytes mutation', () => {
+  it('leaves writeBytes absent when the inner service does not declare it (0.2.2 and older)', () => {
+    // A 0.2.2 service: no writeBytes member at all.
+    const inner = {
+      sandboxMode: 'workspace-write',
+      async resolve(path: string): Promise<FsTargetLike> { return { targetKey: path, displayPath: path } },
+      async writeText(): Promise<unknown> { return { ok: true } },
+      async editText(): Promise<unknown> { return { ok: true } },
+    } as FsInnerLike
+    const wrapped = wrapFs(inner, deps())
+    expect((wrapped as unknown as { writeBytes?: unknown }).writeBytes).toBeUndefined()
+  })
+
+  it('keeps the wrapped writeBytes identity stable and returns the delegate result', async () => {
+    const { inner } = innerStub()
+    const wrapped = wrapFs(inner, deps())
+    expect(wrapped.writeBytes).toBe(wrapped.writeBytes)
+    const data = new Uint8Array([0, 1, 2])
+    await expect(wrapped.writeBytes!(target(join(notes, 'a.bin')), data, undefined, undefined, writePolicy))
+      .resolves.toEqual({ ok: true })
+  })
+
+  it('refuses writeBytes inside a read-only configured path', async () => {
+    const { inner, calls } = mutationStub()
+    const wrapped = wrapFs(inner, readDeps(readOnlyGenerated))
+    await expect(
+      wrapped.writeBytes!(target(join(generated, 'out.bin')), new Uint8Array([1]), undefined, undefined, writePolicy),
+    ).rejects.toBeInstanceOf(AccessDeniedError)
+    expect(calls).toEqual([])
+  })
+
+  it('keeps a deny rule on writeBytes under danger-full-access', async () => {
+    const { inner, calls } = mutationStub()
+    const wrapped = wrapFs(inner, readDeps(denyWriteConfig))
+    await expect(
+      wrapped.writeBytes!(target(join(secrets, 'a.bin')), new Uint8Array([1]), undefined, undefined, dangerPolicy),
+    ).rejects.toBeInstanceOf(AccessDeniedError)
+    expect(calls).toEqual([])
+  })
+
+  it('lets a hard-rule-free writeBytes through under danger-full-access untouched', async () => {
+    const { inner, calls } = mutationStub()
+    const wrapped = wrapFs(inner, readDeps(readOnlyGenerated))
+    await wrapped.writeBytes!(target(join(base, 'other.bin')), new Uint8Array([1]), undefined, undefined, dangerPolicy)
+    expect(calls[0]?.policy).toBe(dangerPolicy)
   })
 })
 

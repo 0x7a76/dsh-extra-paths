@@ -21,9 +21,11 @@
  * The host generation decides how many mutations this surface has. 0.2.0/0.2.1
  * fence `writeText`/`editText`; 0.2.2 additionally fences `patchText`,
  * `deleteFile` and `moveFile` (the `apply_patch` tool and the delete/move
- * operations). The wrapper therefore overrides every mutation the INNER service
- * actually exposes, and never invents one: on a 0.2.1 service the three newer
- * methods stay absent, exactly as the base class declared them.
+ * operations); 0.2.3-alpha.3 (and the whole 0.3.x line) additionally fences
+ * `writeBytes` (exact-byte writes, e.g. attachments). The wrapper therefore
+ * overrides every mutation the INNER service actually exposes, and never invents
+ * one: on a 0.2.1 service the newer methods stay absent, exactly as the base
+ * class declared them.
  *
  * Reads are guarded on the six content/listing/watch entry points
  * (`readText`, `streamText`, `readBytes`, `readByteRange`, `listDir`, `watch`).
@@ -89,6 +91,8 @@ export interface FsInnerLike {
   /** DSH 0.2.x: change observation. */
   watch?(target: FsTargetLike, changed: (error?: Error) => void, signal: AbortSignal): Promise<unknown>
   writeText(target: FsTargetLike, content: string, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike): Promise<unknown>
+  /** DSH 0.2.3-alpha.3+/0.3.x: write exact bytes (the attachments/IM surface). */
+  writeBytes?(target: FsTargetLike, data: Uint8Array, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike): Promise<unknown>
   editText(target: FsTargetLike, edit: unknown, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike): Promise<unknown>
   /** DSH 0.2.2+: apply parsed hunks (the `apply_patch` tool's surface). */
   patchText?(target: FsTargetLike, hunks: unknown, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike): Promise<unknown>
@@ -467,6 +471,10 @@ export function wrapFs(inner: FsInnerLike, deps: FsWrapDeps): FsInnerLike {
   // captures read-time state — the policy is resolved inside each call.
   const writeText = (t: FsTargetLike, content: string, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike) =>
     translate(t, policy, effective => inner.writeText(t, content, expected, signal, effective))
+  // Same fence and same grant translation as writeText: a configured root must
+  // accept the exact-byte path too, and a deny/read rule must refuse it.
+  const writeBytes = (t: FsTargetLike, data: Uint8Array, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike) =>
+    translate(t, policy, effective => inner.writeBytes!(t, data, expected, signal, effective))
   const editText = (t: FsTargetLike, edit: unknown, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike) =>
     translate(t, policy, effective => inner.editText(t, edit, expected, signal, effective))
   const patchText = (t: FsTargetLike, hunks: unknown, expected?: unknown, signal?: AbortSignal, policy?: PolicyLike) =>
@@ -483,6 +491,7 @@ export function wrapFs(inner: FsInnerLike, deps: FsWrapDeps): FsInnerLike {
   // Only override what the running host declares: a 0.2.1 service must keep
   // answering `undefined` for the 0.2.2-only mutations, and a stub without reads
   // must keep answering `undefined` for them too.
+  if (typeof inner.writeBytes === 'function') overrides.set('writeBytes', writeBytes)
   if (typeof inner.patchText === 'function') overrides.set('patchText', patchText)
   if (typeof inner.deleteFile === 'function') overrides.set('deleteFile', deleteFile)
   if (typeof inner.moveFile === 'function') overrides.set('moveFile', moveFile)
